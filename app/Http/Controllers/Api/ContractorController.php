@@ -16,10 +16,12 @@ use App\Models\Fact;
 use App\Models\LoreRevision;
 use App\Models\ProjectMember;
 use App\Models\Scope;
+use App\Models\SpecificationItem;
 use App\Models\User;
 use App\Services\ContractorAccessService;
 use App\Services\LedgerAccessService;
 use App\Services\PrivateRecordAccessService;
+use App\Services\SpecificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -602,6 +604,22 @@ class ContractorController extends Controller
             $payload['before'] = null;
             $payload['after'] = ['values_redacted' => true];
             $payload['context'] = ['values_redacted' => true];
+        }
+        if (in_array($log->subject_type, ['specification', 'specification_item'], true)) {
+            $documentId = $log->subject_type === 'specification' ? $log->subject_id
+                : SpecificationItem::withTrashed()->whereKey($log->subject_id)->value('specification_id');
+            if (! app(SpecificationService::class)->visible($scope, $request->user())->whereKey($documentId)->exists()) {
+                $payload['action'] = 'specifier.restricted';
+                $payload['subject_id'] = null;
+                $payload['before'] = null;
+                $payload['after'] = ['restricted' => true];
+                $payload['context'] = ['restricted' => true];
+            }
+        }
+        if ($log->subject_type === 'agent_api' && str_contains($log->context['path'] ?? '', '/specifications')) {
+            $payload['context'] = array_intersect_key($log->context ?? [], array_flip(['token_id', 'token_name', 'token_comment', 'mutation', 'controller']));
+            $payload['context']['path'] = '/api/agent/scopes/{scope}/specifications/[details in Specifier]';
+            $payload['context']['restricted'] = true;
         }
         if ($log->subject_type === 'agent_api' && preg_match('~/(facts|contacts|links)(/|$)~', $log->context['path'] ?? '')) {
             $payload['context'] = array_intersect_key($log->context ?? [], array_flip(['token_id', 'token_name', 'token_comment', 'mutation', 'controller']));

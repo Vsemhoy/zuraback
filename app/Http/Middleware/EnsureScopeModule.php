@@ -25,6 +25,7 @@ class EnsureScopeModule
             'diagrams', 'lightbooks' => 'content', 'equip' => 'equip',
             'exploiter' => 'exploiter',
             'ledger' => 'ledger',
+            'specifications' => 'specifier',
             'imports' => str_ends_with($path, '/booker') ? 'booker' : 'tasker',
             default => null,
         };

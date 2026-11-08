@@ -40,6 +40,9 @@ Route::prefix('agent')->middleware(['auth:sanctum', 'active', 'agent', 'agent.au
 
     Route::prefix('/scopes/{scope}')->middleware(['scope.member', 'scope.module'])->group(function (): void {
         require __DIR__.'/content-structure.php';
+        Route::prefix('specifications')->middleware(['scope.actor', 'scope.ability:specifier.view', 'throttle:90,1'])->group(function (): void {
+            require __DIR__.'/specifications.php';
+        });
         Route::prefix('events')->middleware(['scope.actor', 'scope.ability:task.view'])->group(function (): void {
             Route::get('/', [EventController::class, 'index']);
             Route::get('/calendar', [EventController::class, 'calendar']);

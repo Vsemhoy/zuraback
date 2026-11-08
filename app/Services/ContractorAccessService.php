@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Builder;
 class ContractorAccessService
 {
     public const ABILITIES = [
+        'specifier.view', 'specifier.create', 'specifier.update', 'specifier.delete', 'specifier.approve',
         'fact.view', 'fact.write', 'fact.reveal', 'contact.view', 'contact.write',
         'contractor.manage',
         'contractor.delete',
@@ -52,6 +53,9 @@ class ContractorAccessService
 
     public function allows(User $user, Scope $scope, string $ability, ?Project $project = null): bool
     {
+        if (str_starts_with($ability, 'specifier.') && ! $scope->moduleEnabled('specifier')) {
+            return false;
+        }
         if ((str_starts_with($ability, 'fact.') && ! $scope->moduleEnabled('factor')) || (str_starts_with($ability, 'contact.') && ! $scope->moduleEnabled('contactor'))) {
             return false;
         }

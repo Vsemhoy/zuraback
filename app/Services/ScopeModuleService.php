@@ -25,6 +25,7 @@ class ScopeModuleService
             'darklog' => ['label' => 'Darklog', 'path' => '/darklog'],
             'lore' => ['label' => 'Lore', 'path' => '/lore'],
             'booker' => ['label' => 'Booker', 'path' => '/books'],
+            'specifier' => ['label' => 'Specifier · Спецификации', 'path' => '/specifications'],
             'content' => ['label' => 'Контент · схемы и Lightbook', 'path' => '/content'],
             'equip' => ['label' => 'Equip · Экипа', 'path' => '/equip'],
             'ledger' => ['label' => 'Ledger · Финансы', 'path' => '/ledger'],
@@ -82,6 +83,7 @@ class ScopeModuleService
             'event', 'event_section' => 'eventor', 'contact' => 'contactor', 'fact' => 'factor', 'darklog' => 'darklog',
             'lore', 'lore_entry', 'lore_revision' => 'lore',
             'book', 'book_page', 'book_block', 'book_block_group' => 'booker',
+            'specification', 'specification_item' => 'specifier',
             'diagram', 'lightbook' => 'content', 'thing' => 'equip',
             'ledger_transaction', 'ledger_account', 'ledger_category' => 'ledger',
             default => null,
@@ -106,6 +108,7 @@ class ScopeModuleService
                 'Kpi', 'KpiProfile' => 'kpi', 'Event', 'EventSection' => 'event', 'Contact' => 'contact', 'Fact' => 'fact',
                 'Darklog' => 'darklog', 'LoreEntry', 'LoreRevision' => 'lore',
                 'Book', 'BookPage', 'BookBlock', 'BookBlockGroup' => 'book',
+                'Specification', 'SpecificationItem', 'SpecificationRevision' => 'specification',
                 'LedgerTransaction' => 'ledger_transaction', 'LedgerAccount' => 'ledger_account', 'LedgerCategory' => 'ledger_category',
                 'Diagram' => 'diagram', 'Thing' => 'thing', default => '',
             });

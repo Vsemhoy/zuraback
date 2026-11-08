@@ -12,6 +12,7 @@ use App\Models\Comment;
 use App\Models\EntityLink;
 use App\Models\Project;
 use App\Models\Scope;
+use App\Models\SpecificationTaskLink;
 use App\Models\Task;
 use App\Models\User;
 use App\Services\ContractorAccessService;
@@ -334,6 +335,7 @@ class TaskController extends Controller
     {
         $task->children()->update(['parent_id' => null]);
         $task->plannerTails()->delete();
+        SpecificationTaskLink::query()->where('task_id', $task->id)->delete();
         Comment::query()->where('commentable_type', $task->getMorphClass())->where('commentable_id', $task->id)->delete();
         EntityLink::query()->where(function ($query) use ($task): void {
             $query->where(fn ($side) => $side->where('source_type', $task->getMorphClass())->where('source_id', $task->id))

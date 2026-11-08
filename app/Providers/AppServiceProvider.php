@@ -15,6 +15,8 @@ use App\Models\Kpi;
 use App\Models\LedgerTransaction;
 use App\Models\Project;
 use App\Models\Scope;
+use App\Models\Specification;
+use App\Models\SpecificationItem;
 use App\Models\Task;
 use App\Models\TaskChecklistItem;
 use App\Models\Thing;
@@ -50,6 +52,8 @@ class AppServiceProvider extends ServiceProvider
 
         Relation::enforceMorphMap([
             'scope' => Scope::class,
+            'specification' => Specification::class,
+            'specification_item' => SpecificationItem::class,
             'thing' => Thing::class,
             'diagram' => Diagram::class,
             'darklog' => Darklog::class,
