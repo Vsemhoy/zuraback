@@ -19,7 +19,7 @@ use Illuminate\Validation\ValidationException;
 
 class SpecificationService
 {
-    public function __construct(private readonly ContractorAccessService $access, private readonly ContractorContext $context) {}
+    public function __construct(private readonly ContractorAccessService $access, private readonly ContractorContext $context, private readonly SpecificationComposition $composition) {}
 
     public function visible(Scope $scope, User $actor): Builder
     {
@@ -115,17 +115,25 @@ class SpecificationService
                 abort_unless($item->specification_id === $locked->id, 404);
                 $item = $locked->items()->findOrFail($item->id);
             }
-            $patch = Arr::except($data, ['revision']);
+            $patch = Arr::except($data, ['revision', 'master_id', 'subpoints_group_id']);
             $reviewOnly = $item && array_diff(array_keys($patch), ['agreement_status', 'acceptance_status', 'acceptance_note']) === [];
             abort_unless($this->canWrite($actor, $scope, $locked, $item) || ($reviewOnly && $this->access->allows($actor, $scope, 'specifier.approve')), 403);
             $structural = ['title', 'kind', 'content', 'acceptance_criteria', 'parent_id', 'sort_order'];
-            $contentChanged = ! $item || collect($structural)->contains(fn (string $field): bool => array_key_exists($field, $patch) && $item->getAttribute($field) !== $patch[$field]);
-            if ($contentChanged) {
+            $previousBlocks = $item?->blocks ?? [];
+            $blocksChanged = array_key_exists('blocks', $patch) && $previousBlocks !== $patch['blocks'];
+            $contentChanged = ! $item || collect($structural)->contains(fn (string $field): bool => array_key_exists($field, $patch) && $item->getAttribute($field) !== $patch[$field])
+                || ($blocksChanged && $this->composition->pointContentBlocks($previousBlocks) !== $this->composition->pointContentBlocks($patch['blocks']));
+            if ($contentChanged || $blocksChanged) {
                 $this->draft($locked);
+            }
+            if ($blocksChanged) {
+                $this->composition->validatePointGroups($locked, $item, $patch['blocks']);
+            }
+            if ($contentChanged) {
                 if ($item && (array_key_exists('parent_id', $patch) || array_key_exists('sort_order', $patch))) {
                     abort_unless($this->manager($actor, $scope, $locked), 403);
                 }
-                $this->assertParent($locked, $item?->id, $patch['parent_id'] ?? $item?->parent_id);
+                $this->assertParent($locked, $item?->id, array_key_exists('parent_id', $patch) ? $patch['parent_id'] : $item?->parent_id);
             }
             if (array_key_exists('responsible_id', $patch)) {
                 abort_unless($this->manager($actor, $scope, $locked), 403);
@@ -148,12 +156,20 @@ class SpecificationService
             }
             $before = $item?->toArray();
             if ($item) {
+                $previousParent = $item->parent_id;
                 $item->update($patch);
+                if ($previousParent !== null && $previousParent !== $item->parent_id) {
+                    $this->composition->forgetPointPlacements($locked, [$previousParent => [$item->id]]);
+                }
             } else {
                 abort_unless($this->manager($actor, $scope, $locked), 403);
                 $item = $locked->items()->create([...$patch, 'number' => $locked->next_item_number,
                     'sort_order' => $patch['sort_order'] ?? (((int) $locked->items()->max('sort_order')) + 1000)]);
                 $locked->increment('next_item_number');
+                $this->composition->placeNew($locked, $item, $data['master_id'] ?? null);
+                if (isset($data['subpoints_group_id'])) {
+                    $this->composition->placeNewSubpoint($locked, $item, $data['subpoints_group_id']);
+                }
             }
             $this->audit($request, $scope, $item, $before ? 'specifier.item_updated' : 'specifier.item_created', $before, $item->toArray());
         });
@@ -181,10 +197,28 @@ class SpecificationService
                 }
             }
             $before = $items->map->only(['id', 'parent_id', 'sort_order'])->values()->all();
+            $leftParents = [];
             foreach ($submitted as $row) {
-                $items[$row['id']]->update(Arr::only($row, ['parent_id', 'sort_order']));
+                $item = $items[$row['id']];
+                if ($item->parent_id !== null && $item->parent_id !== $row['parent_id']) {
+                    $leftParents[$item->parent_id][] = $item->id;
+                }
+                $item->update(Arr::only($row, ['parent_id', 'sort_order']));
             }
+            $this->composition->forgetPointPlacements($locked, $leftParents);
+            $this->composition->reflectOutlineOrder($locked, $items);
             $this->audit($request, $scope, $locked, 'specifier.outline_reordered', $before, $submitted->all());
+        });
+    }
+
+    public function replaceComposition(Request $request, Scope $scope, Specification $document, array $data): Specification
+    {
+        return $this->mutate($request, $scope, $document, $data, function (Specification $locked) use ($request, $scope, $data): void {
+            abort_unless($this->canWrite($this->context->actor($request), $scope, $locked), 403);
+            $this->draft($locked);
+            $before = $locked->composition;
+            $this->composition->replace($locked, $data['composition']);
+            $this->audit($request, $scope, $locked, 'specifier.composition_updated', ['composition' => $before], ['composition' => $locked->composition]);
         });
     }
 
@@ -203,10 +237,12 @@ class SpecificationService
             $this->draft($locked);
             abort_unless($locked->items()->exists(), 422, 'Добавьте хотя бы один пункт перед утверждением.');
             $locked->items()->update(['agreement_status' => 'agreed']);
-            $snapshot = ['format' => 'zuratax-specifier', 'format_version' => 1,
+            $items = $locked->items()->orderBy('sort_order')->orderBy('id')->get();
+            $snapshot = ['format' => 'zuratax-specifier', 'format_version' => 2,
                 'document' => $locked->only(['id', 'number', 'title', 'description', 'project_id', 'revision']),
-                'items' => $locked->items()->orderBy('sort_order')->orderBy('id')->get()->map->only([
-                    'id', 'number', 'parent_id', 'sort_order', 'kind', 'title', 'content', 'acceptance_criteria', 'content_revision', 'agreement_status',
+                'composition' => $this->composition->read($locked, $items),
+                'items' => $items->map->only([
+                    'id', 'number', 'parent_id', 'sort_order', 'kind', 'title', 'content', 'blocks', 'acceptance_criteria', 'content_revision', 'agreement_status',
                 ])->values()->all()];
             $version = ((int) $locked->revisions()->max('version')) + 1;
             $revision = $locked->revisions()->create(['created_by' => $actor->id, 'version' => $version, 'snapshot' => $snapshot,
@@ -224,11 +260,16 @@ class SpecificationService
             $this->draft($locked);
             $ids = collect([$item->id]);
             $rows = $locked->items()->get(['id', 'parent_id']);
+            $previousParent = $rows->firstWhere('id', $item->id)?->parent_id;
             do {
                 $count = $ids->count();
                 $ids = $ids->merge($rows->whereIn('parent_id', $ids)->pluck('id'))->unique();
             } while ($count !== $ids->count());
             $locked->items()->whereIn('id', $ids)->delete();
+            $this->composition->forget($locked, $ids->values()->all());
+            if ($previousParent !== null) {
+                $this->composition->forgetPointPlacements($locked, [$previousParent => [$item->id]]);
+            }
             $this->audit($request, $scope, $locked, 'specifier.branch_deleted', ['item_ids' => $ids->values()->all()], null);
         });
     }
@@ -289,7 +330,7 @@ class SpecificationService
             $tasks = $item->taskLinks->filter(fn (SpecificationTaskLink $link): bool => $link->task && $this->access->canAccessTask($actor, $scope, $link->task))
                 ->map(fn (SpecificationTaskLink $link): array => $link->task->only(['id', 'task_key', 'title', 'status']))->values()->all();
 
-            return [...$item->only(['id', 'number', 'parent_id', 'kind', 'title', 'content', 'sort_order', 'acceptance_criteria', 'responsible_id', 'agreement_status', 'implementation_status', 'acceptance_status', 'acceptance_note', 'content_revision', 'accepted_revision', 'accepted_by', 'accepted_at']),
+            return [...$item->only(['id', 'number', 'parent_id', 'kind', 'title', 'content', 'blocks', 'sort_order', 'acceptance_criteria', 'responsible_id', 'agreement_status', 'implementation_status', 'acceptance_status', 'acceptance_note', 'content_revision', 'accepted_revision', 'accepted_by', 'accepted_at']),
                 'responsible' => $item->responsible ? ['id' => $item->responsible->id, 'name' => $item->responsible->name, 'type' => $item->responsible->type, 'avatar' => $item->responsible->profile['avatar'] ?? null] : null,
                 'can_write' => $this->canWrite($actor, $scope, $document, $item), 'tasks' => $tasks];
         })->values()->all();
@@ -301,7 +342,8 @@ class SpecificationService
             'can_review' => $approve && $this->access->allows($actor, $scope, 'specifier.update'),
             'can_link_tasks' => $taskView, 'can_derive_tasks' => $taskView && $this->access->allows($actor, $scope, 'task.create'),
             'can_delete' => $this->manager($actor, $scope, $document) && $this->access->allows($actor, $scope, 'specifier.delete'),
-            'items' => $items, 'summary' => ['requirements' => $requirements->count(), 'accepted' => $requirements->where('acceptance_status', 'accepted')->count()],
+            'items' => $items, 'composition' => $this->composition->read($document, $document->items),
+            'summary' => ['requirements' => $requirements->count(), 'accepted' => $requirements->where('acceptance_status', 'accepted')->count()],
             'revisions' => $document->revisions()->with('creator:id,name')->latest('version')->get(['id', 'specification_id', 'created_by', 'version', 'content_hash', 'created_at'])->map(fn ($row) => [...$row->only(['id', 'version', 'content_hash', 'created_at']), 'creator' => $row->creator?->only(['id', 'name'])])->all()];
     }
 

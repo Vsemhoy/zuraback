@@ -31,6 +31,7 @@ use App\Http\Controllers\Api\PlanItemController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\ScopeController;
 use App\Http\Controllers\Api\SearchController;
+use App\Http\Controllers\Api\SpecificationController;
 use App\Http\Controllers\Api\TaskBlockerController;
 use App\Http\Controllers\Api\TaskChecklistItemController;
 use App\Http\Controllers\Api\TaskController;
@@ -62,6 +63,10 @@ Route::prefix('api')->middleware(['spa.request', 'auth', 'active'])->group(funct
         require __DIR__.'/content-structure.php';
         Route::prefix('specifications')->middleware(['scope.actor', 'scope.ability:specifier.view', 'throttle:90,1'])->group(function (): void {
             require __DIR__.'/specifications.php';
+            Route::get('/{specification}/export/{format}', [SpecificationController::class, 'export'])
+                ->whereUlid('specification')->whereIn('format', ['docx', 'pdf'])->middleware('throttle:8,1');
+            Route::get('/{specification}/versions/{version}/export/{format}', [SpecificationController::class, 'exportVersion'])
+                ->whereUlid(['specification', 'version'])->whereIn('format', ['docx', 'pdf'])->middleware('throttle:8,1');
         });
         Route::patch('/modules', [ScopeController::class, 'updateModules'])->middleware('throttle:30,1');
         Route::prefix('facts')->middleware(['scope.actor', 'scope.ability:fact.view', 'throttle:90,1'])->group(function (): void {

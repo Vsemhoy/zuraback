@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['scope_id', 'project_id', 'created_by', 'number', 'title', 'description', 'visibility', 'revision', 'status', 'next_item_number'])]
+#[Fillable(['scope_id', 'project_id', 'created_by', 'number', 'title', 'description', 'visibility', 'revision', 'status', 'next_item_number', 'composition'])]
 class Specification extends DomainModel
 {
     use SoftDeletes;
@@ -36,6 +36,6 @@ class Specification extends DomainModel
 
     protected function casts(): array
     {
-        return ['number' => 'integer', 'revision' => 'integer', 'next_item_number' => 'integer'];
+        return ['number' => 'integer', 'revision' => 'integer', 'next_item_number' => 'integer', 'composition' => 'array'];
     }
 }

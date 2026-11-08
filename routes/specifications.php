@@ -14,6 +14,7 @@ Route::get('/{specification}/versions/{version}', [SpecificationController::clas
 Route::post('/{specification}/approve', [SpecificationController::class, 'approve'])->whereUlid('specification')->middleware('scope.ability:specifier.approve');
 Route::post('/{specification}/revise', [SpecificationController::class, 'revise'])->whereUlid('specification')->middleware('scope.ability:specifier.approve');
 Route::put('/{specification}/outline', [SpecificationController::class, 'reorder'])->whereUlid('specification')->middleware('scope.ability:specifier.update');
+Route::put('/{specification}/composition', [SpecificationController::class, 'replaceComposition'])->whereUlid('specification')->middleware('scope.ability:specifier.update');
 Route::post('/{specification}/items', [SpecificationController::class, 'storeItem'])->whereUlid('specification')->middleware('scope.ability:specifier.update');
 Route::prefix('/{specification}/items/{item}')->whereUlid(['specification', 'item'])->group(function (): void {
     Route::patch('/', [SpecificationController::class, 'updateItem'])->middleware('scope.ability:specifier.update');

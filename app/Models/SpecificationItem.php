@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['specification_id', 'parent_id', 'number', 'sort_order', 'kind', 'title', 'content', 'acceptance_criteria', 'responsible_id', 'agreement_status', 'implementation_status', 'acceptance_status', 'acceptance_note', 'content_revision', 'accepted_revision', 'accepted_by', 'accepted_at'])]
+#[Fillable(['specification_id', 'parent_id', 'number', 'sort_order', 'kind', 'title', 'content', 'blocks', 'acceptance_criteria', 'responsible_id', 'agreement_status', 'implementation_status', 'acceptance_status', 'acceptance_note', 'content_revision', 'accepted_revision', 'accepted_by', 'accepted_at'])]
 class SpecificationItem extends DomainModel
 {
     use SoftDeletes;
@@ -31,6 +31,6 @@ class SpecificationItem extends DomainModel
 
     protected function casts(): array
     {
-        return ['acceptance_criteria' => 'array', 'number' => 'integer', 'sort_order' => 'integer', 'content_revision' => 'integer', 'accepted_revision' => 'integer', 'accepted_at' => 'datetime'];
+        return ['blocks' => 'array', 'acceptance_criteria' => 'array', 'number' => 'integer', 'sort_order' => 'integer', 'content_revision' => 'integer', 'accepted_revision' => 'integer', 'accepted_at' => 'datetime'];
     }
 }

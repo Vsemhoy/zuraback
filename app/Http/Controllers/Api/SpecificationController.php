@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\SpecificationActionRequest;
+use App\Http\Requests\Api\SpecificationCompositionRequest;
 use App\Http\Requests\Api\SpecificationItemRequest;
 use App\Http\Requests\Api\SpecificationRequest;
 use App\Http\Requests\Api\SpecificationTaskRequest;
@@ -17,12 +18,14 @@ use App\Models\SpecificationRevision;
 use App\Models\User;
 use App\Services\ContractorAccessService;
 use App\Services\ContractorContext;
+use App\Services\SpecificationExport;
 use App\Services\SpecificationService;
 use App\Services\TaskKeyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SpecificationController extends Controller
 {
@@ -98,6 +101,11 @@ class SpecificationController extends Controller
         return new SpecificationResource($this->service->reorder($request, $scope, $specification, $request->validated()));
     }
 
+    public function replaceComposition(SpecificationCompositionRequest $request, Scope $scope, Specification $specification): SpecificationResource
+    {
+        return new SpecificationResource($this->service->replaceComposition($request, $scope, $specification, $request->validated()));
+    }
+
     public function approve(SpecificationActionRequest $request, Scope $scope, Specification $specification): SpecificationResource
     {
         return new SpecificationResource($this->service->approve($request, $scope, $specification, $request->validated()));
@@ -114,6 +122,16 @@ class SpecificationController extends Controller
         abort_unless($version->specification_id === $specification->id, 404);
 
         return response()->json(['data' => $version->only(['id', 'version', 'snapshot', 'content_hash', 'created_at'])]);
+    }
+
+    public function export(Request $request, Scope $scope, Specification $specification, string $format, SpecificationExport $export): StreamedResponse
+    {
+        return $export->download($request, $scope, $specification, $format);
+    }
+
+    public function exportVersion(Request $request, Scope $scope, Specification $specification, SpecificationRevision $version, string $format, SpecificationExport $export): StreamedResponse
+    {
+        return $export->download($request, $scope, $specification, $format, $version);
     }
 
     public function candidates(SpecificationActionRequest $request, Scope $scope, Specification $specification): AnonymousResourceCollection
