@@ -15,6 +15,15 @@ class SaveLedgerTransactionRequest extends WorkspaceRequest
     public function rules(): array
     {
         return [
+            'income_type_id' => ['nullable', 'ulid'],
+            'transit_group_id' => ['nullable', 'ulid'],
+            'payroll_snapshot' => ['prohibited'],
+            'payroll' => ['nullable', 'array:profile_id,mode,amount,version_number'],
+            'payroll.version_number' => ['sometimes', 'integer', 'min:1'],
+            'payroll.profile_id' => ['required_with:payroll', 'ulid'],
+            'payroll.mode' => ['required_with:payroll', Rule::in(['net', 'gross', 'budget'])],
+            'payroll.amount' => ['required_with:payroll', 'regex:/^[0-9]{1,10}(\.[0-9]{1,2})?$/D'],
+
             'account_id' => [$this->isMethod('POST') ? 'required' : 'prohibited', 'ulid'],
             'target_account_id' => [$this->isMethod('PATCH') ? 'prohibited' : 'nullable', 'required_if:kind,transfer', 'ulid'],
             'kind' => [$this->isMethod('POST') ? 'required' : 'prohibited', Rule::in(LedgerTransaction::KINDS)],

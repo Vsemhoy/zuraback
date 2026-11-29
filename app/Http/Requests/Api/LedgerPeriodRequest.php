@@ -22,7 +22,7 @@ class LedgerPeriodRequest extends WorkspaceRequest
             'account_ids.*' => ['required', 'ulid', 'distinct'],
             'archived' => ['sometimes', 'boolean'],
             'forecast' => ['sometimes', 'boolean'],
-            'group_by' => ['sometimes', 'in:accounts,categories,projects'],
+            'group_by' => ['sometimes', 'in:accounts,categories,projects,income'],
             'allocation_project_id' => ['nullable', 'ulid'],
             'all_time' => ['sometimes', 'boolean'],
         ];

@@ -19,6 +19,7 @@ use App\Models\Thing;
 use App\Services\ContractorContext;
 use App\Services\EquipAccessService;
 use App\Services\LedgerAccessService;
+use App\Services\LedgerIncomeService;
 use App\Services\LedgerInterestService;
 use App\Services\LedgerMoney;
 use App\Services\LedgerReportService;
@@ -50,6 +51,7 @@ class LedgerController extends Controller
             'accounts' => $this->interest->forecast($this->interest->enrich($accounts))->map(fn (LedgerAccount $account): array => $this->presentAccount($account, $permissions))->values(),
             'categories' => $this->access->categories($actor, $scope)->orderBy('sort_order')->orderBy('id')->get(),
             'currencies' => LedgerMoney::CURRENCIES,
+            ...app(LedgerIncomeService::class)->catalogs($request, $scope),
         ]]);
     }
 
@@ -62,7 +64,7 @@ class LedgerController extends Controller
             ->where(fn (Builder $query) => $query->whereIn('account_id', $ids)->orWhereIn('target_account_id', $ids));
         abort_if((clone $query)->count() > 5000, 422, 'В периоде больше 5000 операций. Выберите меньше счетов или меньший период.');
         $permissions = $this->permissions($request, $scope);
-        $transactions = $query->select(['id', 'scope_id', 'account_id', 'target_account_id', 'category_id', 'allocation_project_id', 'exploitation_entry_id', 'cost_type', 'created_by', 'creator_name', 'kind', 'amount_minor', 'currency', 'occurred_on', 'status', 'title', 'is_pinned', 'revision', 'created_at', 'updated_at', 'deleted_at'])
+        $transactions = $query->select(['income_type_id', 'transit_group_id', 'id', 'scope_id', 'account_id', 'target_account_id', 'category_id', 'allocation_project_id', 'exploitation_entry_id', 'cost_type', 'created_by', 'creator_name', 'kind', 'amount_minor', 'currency', 'occurred_on', 'status', 'title', 'is_pinned', 'revision', 'created_at', 'updated_at', 'deleted_at'])
             ->with(self::RELATIONS)->orderBy('occurred_on')->orderBy('id')->get();
 
         return response()->json(['data' => [
@@ -83,6 +85,13 @@ class LedgerController extends Controller
     {
         $accounts = $this->periodAccounts($request, $scope, true);
         [$from, $to] = $this->period($request);
+        if ($request->input('group_by') === 'income') {
+            $allocation = $request->input('allocation_project_id');
+            abort_if($allocation && ! $this->access->projects($this->context->actor($request), $scope)->whereKey($allocation)->exists(), 404);
+            $types = app(LedgerIncomeService::class)->query($request, $scope, 'type')->get();
+
+            return response()->json(['data' => $reports->incomes($accounts, $types, $from, $to, $request->boolean('forecast'), $allocation)]);
+        }
         if (in_array($request->input('group_by'), ['categories', 'projects'], true)) {
             $actor = $this->context->actor($request);
             $projects = $this->access->projects($actor, $scope)->get(['id', 'title', 'key']);
@@ -203,6 +212,8 @@ class LedgerController extends Controller
     public function transactions(Request $request, Scope $scope): JsonResponse
     {
         $filters = $request->validate([
+            'income_type_id' => ['nullable', 'ulid'], 'transit_group_id' => ['nullable', 'ulid'],
+            'economic_role' => ['nullable', Rule::in(['own', 'transit'])],
             'allocation_project_id' => ['nullable', 'ulid'],
             'project_id' => ['nullable', 'ulid'], 'account_id' => ['nullable', 'ulid'], 'category_id' => ['nullable', 'ulid'],
             'kind' => ['nullable', Rule::in(LedgerTransaction::KINDS)], 'status' => ['nullable', Rule::in(['planned', 'posted', 'void'])],
@@ -251,7 +262,13 @@ class LedgerController extends Controller
             } while (count($selected) !== $count);
             $query->whereIn('category_id', $selected);
         }
-        foreach (['kind', 'status'] as $field) {
+        if ($request->input('economic_role') === 'own') {
+            $query->whereNull('transit_group_id');
+        }
+        if ($request->input('economic_role') === 'transit') {
+            $query->whereNotNull('transit_group_id');
+        }
+        foreach (['kind', 'status', 'income_type_id', 'transit_group_id'] as $field) {
             if (! empty($filters[$field])) {
                 $query->where($field, $filters[$field]);
             }
@@ -267,8 +284,10 @@ class LedgerController extends Controller
         }
         $totals = [];
         if (! $request->boolean('trash')) {
-            foreach (['income', 'expense', 'sent', 'received', 'adjustment_in', 'adjustment_out'] as $name) {
-                $total = (clone $query)->where('status', 'posted')->where('kind', in_array($name, ['sent', 'received'], true) ? 'transfer' : $name)
+            foreach (['income', 'expense', 'sent', 'received', 'adjustment_in', 'adjustment_out', 'transit_income', 'transit_expense'] as $name) {
+                $total = (clone $query)->where('status', 'posted')->where('kind', in_array($name, ['sent', 'received'], true) ? 'transfer' : str_replace('transit_', '', $name))
+                    ->when(in_array($name, ['income', 'expense'], true), fn ($q) => $q->whereNull('transit_group_id'))
+                    ->when(str_starts_with($name, 'transit_'), fn ($q) => $q->whereNotNull('transit_group_id'))
                     ->whereIn($name === 'received' ? 'target_account_id' : 'account_id', clone $ids)
                     ->selectRaw('currency, SUM(amount_minor) as total_minor')->groupBy('currency')->get();
                 foreach ($total as $row) {
@@ -285,7 +304,7 @@ class LedgerController extends Controller
                 ->map(fn ($row): array => ['currency' => $row->currency, 'cost_type' => $row->cost_type, 'status' => $row->status, 'amount_minor' => (string) $row->amount_minor])->all();
         }
         $permissions = $this->permissions($request, $scope);
-        $page = $query->select(['id', 'scope_id', 'account_id', 'target_account_id', 'category_id', 'allocation_project_id', 'exploitation_entry_id', 'cost_type', 'created_by', 'creator_name', 'kind', 'amount_minor', 'currency', 'occurred_on', 'status', 'title', 'is_pinned', 'revision', 'created_at', 'updated_at', 'deleted_at'])
+        $page = $query->select(['income_type_id', 'transit_group_id', 'id', 'scope_id', 'account_id', 'target_account_id', 'category_id', 'allocation_project_id', 'exploitation_entry_id', 'cost_type', 'created_by', 'creator_name', 'kind', 'amount_minor', 'currency', 'occurred_on', 'status', 'title', 'is_pinned', 'revision', 'created_at', 'updated_at', 'deleted_at'])
             ->with(self::RELATIONS)->orderByDesc('is_pinned')->orderByDesc('occurred_on')->orderByDesc('id')->paginate(40);
 
         return response()->json(['data' => collect($page->items())->map(fn (LedgerTransaction $transaction): array => $this->presentTransaction($request, $scope, $transaction, $permissions, false)),
@@ -397,6 +416,9 @@ class LedgerController extends Controller
             'amount' => LedgerMoney::decimal($transaction->amount_minor), 'account_id' => $sourceVisible ? $transaction->account_id : null,
             'target_account_id' => $targetVisible ? $transaction->target_account_id : null,
             'account' => $sourceVisible ? $side($transaction->account) : null, 'target_account' => $targetVisible ? $side($transaction->targetAccount) : null,
+            'income_type_id' => $sourceVisible ? $transaction->income_type_id : null,
+            'transit_group_id' => $sourceVisible ? $transaction->transit_group_id : null,
+            ...($body ? ['payroll_snapshot' => $sourceVisible ? $transaction->payroll_snapshot : null] : []),
             'category_id' => $sourceVisible ? $transaction->category_id : null, 'category' => $sourceVisible ? $transaction->category : null,
             'allocation_project_id' => $allocationVisible ? $allocation->id : null,
             'allocation_project' => $allocationVisible ? $allocation->only(['id', 'key', 'title', 'deleted_at']) : null,

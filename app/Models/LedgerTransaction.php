@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['scope_id', 'account_id', 'target_account_id', 'category_id', 'allocation_project_id', 'exploitation_entry_id', 'cost_type', 'created_by', 'updated_by', 'creator_name', 'kind', 'amount_minor', 'currency', 'occurred_on', 'status', 'title', 'note_md', 'is_pinned', 'idempotency_key', 'request_hash', 'revision'])]
+#[Fillable(['income_type_id', 'transit_group_id', 'payroll_snapshot', 'scope_id', 'account_id', 'target_account_id', 'category_id', 'allocation_project_id', 'exploitation_entry_id', 'cost_type', 'created_by', 'updated_by', 'creator_name', 'kind', 'amount_minor', 'currency', 'occurred_on', 'status', 'title', 'note_md', 'is_pinned', 'idempotency_key', 'request_hash', 'revision'])]
 class LedgerTransaction extends DomainModel
 {
     use SoftDeletes;
@@ -46,6 +46,6 @@ class LedgerTransaction extends DomainModel
 
     protected function casts(): array
     {
-        return ['amount_minor' => 'string', 'occurred_on' => 'date:Y-m-d', 'is_pinned' => 'boolean', 'revision' => 'integer'];
+        return ['payroll_snapshot' => 'array', 'amount_minor' => 'string', 'occurred_on' => 'date:Y-m-d', 'is_pinned' => 'boolean', 'revision' => 'integer'];
     }
 }

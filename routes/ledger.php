@@ -2,7 +2,15 @@
 
 use App\Http\Controllers\Api\FilerController;
 use App\Http\Controllers\Api\LedgerController;
+use App\Http\Controllers\Api\LedgerIncomeController;
 use Illuminate\Support\Facades\Route;
+
+foreach (['income-types' => 'type', 'transit-groups' => 'transit', 'payroll-profiles' => 'profile'] as $path => $kind) {
+    $ability = $kind === 'transit' ? 'ledger.write' : 'ledger.manage';
+    Route::post('/'.$path, [LedgerIncomeController::class, 'save'])->defaults('settingKind', $kind)->middleware('scope.ability:'.$ability);
+    Route::patch('/'.$path.'/{setting}', [LedgerIncomeController::class, 'save'])->whereUlid('setting')->defaults('settingKind', $kind)->middleware('scope.ability:'.$ability);
+}
+Route::post('/payroll-preview', [LedgerIncomeController::class, 'preview']);
 
 Route::get('/flow', [LedgerController::class, 'flow']);
 Route::get('/report', [LedgerController::class, 'report']);

@@ -163,6 +163,10 @@ class LedgerService
             if (! empty($data['allocation_project_id']) && $data['allocation_project_id'] !== $transaction?->allocation_project_id) {
                 abort_unless($this->access->projects($actor, $scope)->whereNull('deleted_at')->whereKey($data['allocation_project_id'])->exists(), 422, 'Выберите доступный проект операции в этом скоупе.');
             }
+            $data = app(LedgerIncomeService::class)->classify($request, $scope, $account, $data, $transaction);
+            if ($entry && $data['transit_group_id']) {
+                throw ValidationException::withMessages(['transit_group_id' => 'Расход эксплуатации не может быть транзитом.']);
+            }
             unset($data['amount'], $data['revision']);
             $transaction ??= new LedgerTransaction(['scope_id' => $scope->id, 'created_by' => $actor->id, 'creator_name' => $actor->name, 'currency' => $account->currency, 'request_hash' => $hash, 'exploitation_entry_id' => $entry?->id]);
             $oldCategory = $transaction->category_id;
@@ -210,8 +214,11 @@ class LedgerService
             if ($destination->id === $otherId) {
                 throw ValidationException::withMessages(['account_id' => 'Счета перевода должны различаться.']);
             }
+            if ($transaction->payroll_snapshot && (($data['copy'] ?? false) || $data['occurred_on'] !== $transaction->occurred_on->toDateString())) {
+                throw ValidationException::withMessages(['payroll' => 'Операцию с расчётом перенесите через редактор с явным пересчётом. Для копии создайте новую операцию.']);
+            }
             if ($data['copy'] ?? false) {
-                $payload = $transaction->only(['account_id', 'target_account_id', 'kind', 'status', 'title', 'note_md', 'allocation_project_id']);
+                $payload = $transaction->only(['income_type_id', 'transit_group_id', 'account_id', 'target_account_id', 'kind', 'status', 'title', 'note_md', 'allocation_project_id']);
                 $payload[$field] = $destination->id;
                 $payload['occurred_on'] = $data['occurred_on'];
                 $payload['amount'] = LedgerMoney::decimal($transaction->amount_minor);

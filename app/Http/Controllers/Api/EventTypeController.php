@@ -17,14 +17,18 @@ class EventTypeController extends Controller
     public function index(Scope $scope): AnonymousResourceCollection
     {
         $defaults = [
-            ['none', 'Без типа', '#7b8798', '#eef1f5'], ['request', 'Заявка', '#9b5c12', '#fff1dc'],
-            ['action', 'Действие', '#176b51', '#e3f6ef'], ['event', 'Событие', '#2d6cdf', '#e7f0fd'],
-            ['state', 'Состояние', '#7048a8', '#f0e8fb'], ['note', 'Заметка', '#b04d73', '#fae8ef'],
-            ['synopsis', 'Конспект', '#456276', '#e7eef2'],
+            ['none', 'Без типа', '#7b8798', '#eef1f5'], ['request', 'Task', '#9b5c12', '#fff1dc'],
+            ['action', 'Action', '#176b51', '#e3f6ef'], ['event', 'Event', '#2d6cdf', '#e7f0fd'],
+            ['state', 'State', '#7048a8', '#f0e8fb'], ['note', 'Note', '#b04d73', '#fae8ef'],
+            ['synopsis', 'Synopsis', '#456276', '#e7eef2'],
         ];
         foreach ($defaults as $index => [$code, $name, $color, $background]) {
+            if ($scope->eventTypes()->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->exists()) {
+                continue;
+            }
             $scope->eventTypes()->firstOrCreate(['code' => $code], ['id' => (string) Str::ulid(), 'name' => $name, 'color' => $color, 'background_color' => $background, 'sort_order' => $index * 1000, 'is_default' => $code === 'none']);
         }
+
         return EventTypeResource::collection($scope->eventTypes()->orderBy('sort_order')->get());
     }
 
