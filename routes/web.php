@@ -31,6 +31,7 @@ use App\Http\Controllers\Api\PlanItemController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\ScopeController;
 use App\Http\Controllers\Api\SearchController;
+use App\Http\Controllers\Api\SExplorerController;
 use App\Http\Controllers\Api\SpecificationController;
 use App\Http\Controllers\Api\TaskBlockerController;
 use App\Http\Controllers\Api\TaskChecklistItemController;
@@ -55,6 +56,11 @@ Route::prefix('api/auth')->middleware('spa.request')->group(function (): void {
 });
 
 Route::prefix('api')->middleware(['spa.request', 'auth', 'active'])->group(function (): void {
+    Route::prefix('sexplorer')->middleware('throttle:60,1')->group(function (): void {
+        Route::get('/status', [SExplorerController::class, 'status']);
+        Route::get('/topics', [SExplorerController::class, 'topics']);
+        Route::post('/topics/{topic}/download-link', [SExplorerController::class, 'link'])->whereNumber('topic')->middleware('throttle:10,1');
+    });
     Route::get('/monitoring/storage', [MonitoringController::class, 'show'])->middleware('throttle:30,1');
     Route::get('/scopes', [ScopeController::class, 'index']);
     Route::post('/scopes', [ScopeController::class, 'store']);
