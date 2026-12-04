@@ -34,6 +34,7 @@
         }
     },
     "scripts": {
+        "chat:work": "@php artisan queue:work chat --queue=chat --sleep=1 --tries=1 --timeout=900 --memory=256",
         "filer:work": "@php artisan queue:work database --queue=filer-preview --sleep=2 --tries=1 --timeout=65 --memory=256",
         "setup": [
             "composer install",

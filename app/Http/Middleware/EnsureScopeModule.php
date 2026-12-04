@@ -17,6 +17,7 @@ class EnsureScopeModule
         $path = trim(explode('{scope}', $request->route()->uri(), 2)[1] ?? '', '/');
         $section = explode('/', $path)[0];
         $module = match ($section) {
+            'chat' => 'chat',
             'tasks' => 'tasker', 'planner' => 'calendar', 'plans' => 'planner',
             'kpis', 'kpi-profiles' => 'kpi', 'reports' => 'reporter',
             'events', 'event-types', 'event-sections' => 'eventor',

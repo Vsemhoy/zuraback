@@ -61,6 +61,9 @@ Route::prefix('api')->middleware(['spa.request', 'auth', 'active'])->group(funct
 
     Route::prefix('/scopes/{scope}')->middleware(['scope.member', 'scope.module'])->group(function (): void {
         require __DIR__.'/content-structure.php';
+        Route::prefix('chat')->middleware('throttle:180,1')->group(function (): void {
+            require __DIR__.'/chat.php';
+        });
         Route::prefix('specifications')->middleware(['scope.actor', 'scope.ability:specifier.view', 'throttle:90,1'])->group(function (): void {
             require __DIR__.'/specifications.php';
             Route::get('/{specification}/export/{format}', [SpecificationController::class, 'export'])
