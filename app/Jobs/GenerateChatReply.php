@@ -66,6 +66,7 @@ class GenerateChatReply implements ShouldQueue
             $content = '';
             $lastFlush = 0.0;
             $toolCount = 0;
+            $searchCount = 0;
             $repairs = 0;
             $maxTools = max(1, min(12, (int) config('chat.max_tool_calls', 8)));
             $maxRepairs = max(0, min(2, (int) config('chat.max_protocol_repairs', 2)));
@@ -76,8 +77,11 @@ class GenerateChatReply implements ShouldQueue
                 $lastCheck = 0;
                 $checkpoint('running');
                 $definitions = $toolCount < $maxTools && microtime(true) - $started < 600 ? $tools->definitions($group) : [];
+                if ($searchCount >= 3) {
+                    $definitions = array_values(array_filter($definitions, fn (array $definition): bool => $definition['function']['name'] !== 'web_search'));
+                }
                 if (! $definitions) {
-                    $messages[] = ['role' => 'system', 'content' => 'Инструменты больше недоступны на этом шаге. Дай итоговый ответ по уже полученным данным: выводы, подтверждающие факты и ссылки. Если страниц не удалось прочитать, прямо скажи об этом. Не изображай новые вызовы инструментов.'];
+                    $messages[0]['content'] .= "\n\n".'Инструменты больше недоступны на этом шаге. Дай итоговый ответ по уже полученным данным: выводы, подтверждающие факты и ссылки. Если страниц не удалось прочитать, прямо скажи об этом. Не изображай новые вызовы инструментов.';
                 }
                 $roundContent = '';
                 $messages = $context->fitToolResults($messages, (int) config('chat.context_tokens') - (int) config('chat.output_tokens') - 4096);
@@ -108,7 +112,7 @@ class GenerateChatReply implements ShouldQueue
                         if (++$repairs > $maxRepairs) {
                             throw new RuntimeException('Модель не смогла оформить вызов инструмента после автоматического исправления. Уже полученные результаты сохранены.');
                         }
-                        $messages[] = ['role' => 'system', 'content' => 'Предыдущая попытка ответа содержала текстовые теги tool_call вместо вызова API. Эта попытка отброшена, инструменты из неё НЕ выполнялись. Продолжи исходный запрос: используй структурированный tool_calls с JSON-аргументами из предоставленной схемы. Не печатай XML-теги. Если tools отсутствуют, дай итог по уже прочитанным результатам.'];
+                        $messages[0]['content'] .= "\n\n".'Предыдущая попытка ответа содержала текстовые теги tool_call вместо вызова API. Эта попытка отброшена, инструменты из неё НЕ выполнялись. Продолжи исходный запрос: используй структурированный tool_calls с JSON-аргументами из предоставленной схемы. Не печатай XML-теги. Если tools отсутствуют, дай итог по уже прочитанным результатам.';
 
                         continue;
                     }
@@ -132,6 +136,14 @@ class GenerateChatReply implements ShouldQueue
                     $tools->context($group->user, $group->scope, $group);
                     if (! in_array($call['function']['name'] ?? '', array_column(array_column($definitions, 'function'), 'name'), true) || empty($call['id'])) {
                         throw new RuntimeException('Неизвестный инструмент.');
+                    }
+                    if ($call['function']['name'] === 'web_search' && $searchCount >= 3) {
+                        $messages[] = ['role' => 'tool', 'tool_call_id' => $call['id'], 'content' => 'Лимит поиска исчерпан. Прочитай уже найденные страницы через web_fetch.'];
+
+                        continue;
+                    }
+                    if ($call['function']['name'] === 'web_search' && ++$searchCount === 3) {
+                        $messages[0]['content'] .= "\nПоиск больше недоступен. Прочитай подходящие найденные страницы через web_fetch и сформулируй выводы. Не выдавай сниппеты за прочитанные страницы.";
                     }
                     try {
                         $arguments = json_decode($call['function']['arguments'], true, flags: JSON_THROW_ON_ERROR);

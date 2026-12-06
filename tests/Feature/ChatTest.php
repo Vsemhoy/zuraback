@@ -106,11 +106,11 @@ class ChatTest extends TestCase
         $topic->group->update(['web_enabled' => true]);
         $web = $this->mock(ChatWebTool::class);
         $web->shouldReceive('definitions')->andReturn([['type' => 'function', 'function' => ['name' => 'web_search']], ['type' => 'function', 'function' => ['name' => 'web_fetch']]]);
-        $web->shouldReceive('execute')->with('web_search', ['query' => 'docs'], \Mockery::any())->once()->andReturn(['results' => [['url' => 'https://docs.test/page']]]);
-        $web->shouldReceive('execute')->with('web_fetch', \Mockery::any(), \Mockery::any())->times(3)->andReturn(['body' => 'A verified explanation', 'url' => 'https://docs.test/page']);
+        $web->shouldReceive('execute')->with('web_search', ['query' => 'docs'], \Mockery::any())->times(3)->andReturn(['results' => [['url' => 'https://docs.test/page']]]);
+        $web->shouldReceive('execute')->with('web_fetch', \Mockery::any(), \Mockery::any())->once()->andReturn(['body' => 'A verified explanation', 'url' => 'https://docs.test/page']);
         Http::preventStrayRequests();
         $sequence = Http::sequence()->push($this->streamBody('<tool_call><function=web_search><parameter=query>docs</parameter></function></tool_call>'));
-        foreach (['web_search', 'web_fetch', 'web_fetch', 'web_fetch'] as $index => $name) {
+        foreach (['web_search', 'web_search', 'web_search', 'web_fetch'] as $index => $name) {
             $args = $name === 'web_search' ? ['query' => 'docs'] : ['url' => 'https://docs.test/page'.$index];
             $sequence->push('data: '.json_encode(['choices' => [['delta' => ['tool_calls' => [['index' => 0, 'id' => 'call_'.$index, 'function' => ['name' => $name, 'arguments' => json_encode($args)]]]], 'finish_reason' => 'tool_calls']]])."\n\ndata: [DONE]\n\n");
         }
@@ -120,6 +120,14 @@ class ChatTest extends TestCase
         $this->assertSame('completed', $reply->fresh()->status, $reply->fresh()->error ?? '');
         $this->assertSame('The explanation follows from the pages read.', trim($reply->fresh()->content));
         Http::assertSentCount(6);
+        $afterSearch = Http::recorded()[4][0];
+        $names = array_column(array_column($afterSearch['tools'], 'function'), 'name');
+        $this->assertNotContains('web_search', $names);
+        $this->assertContains('web_fetch', $names);
+        foreach (Http::recorded() as [$request]) {
+            $this->assertSame('system', $request['messages'][0]['role']);
+            $this->assertSame([0], array_keys(array_filter($request['messages'], fn ($m) => $m['role'] === 'system')));
+        }
         Http::assertSent(fn ($request) => count(array_filter($request['messages'], fn ($m) => $m['role'] === 'tool')) === 4);
     }
 
@@ -138,7 +146,9 @@ class ChatTest extends TestCase
         $this->runReply($reply);
         $this->assertSame('completed', $reply->fresh()->status, $reply->fresh()->error ?? '');
         Http::assertSentCount(2);
-        Http::assertSent(fn ($request) => ! isset($request['tools']) && collect($request['messages'])->contains(fn ($m) => $m['role'] === 'tool'));
+        Http::assertSent(fn ($request) => ! isset($request['tools']) && collect($request['messages'])->contains(fn ($m) => $m['role'] === 'tool')
+            && array_keys(array_filter($request['messages'], fn ($m) => $m['role'] === 'system')) === [0]
+            && str_contains($request['messages'][0]['content'], 'Инструменты больше недоступны'));
     }
 
     public function test_old_tool_payloads_shrink_without_changing_user_messages(): void
