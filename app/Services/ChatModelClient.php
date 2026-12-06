@@ -29,6 +29,7 @@ class ChatModelClient
         $buffer = '';
         $usage = [];
         $calls = [];
+        $modelText = '';
         $finished = false;
         $started = microtime(true);
         try {
@@ -76,6 +77,10 @@ class ChatModelClient
                     }
                     $delta = $event['choices'][0]['delta']['content'] ?? '';
                     if (is_string($delta) && $delta !== '') {
+                        $modelText .= $delta;
+                        if (strlen($modelText) > 100000) {
+                            throw new RuntimeException('Превышен размер ответа модели.');
+                        }
                         $onDelta($delta);
                     }
                     if (isset($event['usage'])) {
@@ -91,6 +96,14 @@ class ChatModelClient
         }
         if (! $finished) {
             throw new RuntimeException('Поток модели оборвался.');
+        }
+
+        if (! $calls) {
+            $calls = app(ChatToolCallDecoder::class)->decode($modelText, $tools, $usage['finish_reason'] ?? null);
+            if ($calls) {
+                $usage['finish_reason'] = 'tool_calls';
+                $usage['tool_call_format'] = 'kat_xml';
+            }
         }
 
         if ($calls) {

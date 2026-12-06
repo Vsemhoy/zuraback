@@ -131,6 +131,35 @@ class ChatTest extends TestCase
         Http::assertSent(fn ($request) => count(array_filter($request['messages'], fn ($m) => $m['role'] === 'tool')) === 4);
     }
 
+    public function test_streamed_kat_xml_search_and_read_use_normal_tools_then_produce_final_answer(): void
+    {
+        [, , $group, $topic] = $this->workspace();
+        $group->update(['web_enabled' => true]);
+        $question = $topic->messages()->create(['role' => 'user', 'content' => 'Find and explain']);
+        $reply = $topic->messages()->create(['role' => 'assistant', 'status' => 'queued', 'reply_to' => $question->id]);
+        $web = $this->mock(ChatWebTool::class);
+        $web->shouldReceive('definitions')->andReturn([
+            ['type' => 'function', 'function' => ['name' => 'web_search', 'parameters' => ['properties' => ['query' => ['type' => 'string']], 'required' => ['query']]]],
+            ['type' => 'function', 'function' => ['name' => 'web_fetch', 'parameters' => ['properties' => ['url' => ['type' => 'string']], 'required' => ['url']]]],
+        ]);
+        $web->shouldReceive('execute')->with('web_search', ['query' => 'PHP docs'], \Mockery::any())->once()->andReturn(['results' => [['url' => 'https://docs.test/page']]]);
+        $web->shouldReceive('execute')->with('web_fetch', ['url' => 'https://docs.test/page'], \Mockery::any())->once()->andReturn(['body' => 'Verified content']);
+        $xml = '<tool_call><function=web_search><parameter=query>PHP docs</parameter></function></tool_call>';
+        $first = '';
+        foreach (str_split($xml, 7) as $delta) {
+            $first .= 'data: '.json_encode(['choices' => [['delta' => ['content' => $delta]]]])."\n\n";
+        }
+        $first .= 'data: '.json_encode(['choices' => [['delta' => [], 'finish_reason' => 'stop']]])."\n\ndata: [DONE]\n\n";
+        Http::preventStrayRequests();
+        Http::fake(['https://model.test/v1/chat/completions' => Http::sequence()->push($first)->push($this->streamBody('<tool_call><function=web_fetch><parameter=url>https://docs.test/page</parameter></function></tool_call>'))->push($this->streamBody('Explanation based on the verified content.'))]);
+        $this->runReply($reply);
+        $this->assertSame('completed', $reply->fresh()->status, $reply->fresh()->error ?? '');
+        $this->assertSame('Explanation based on the verified content.', trim($reply->fresh()->content));
+        $this->assertStringNotContainsString('<tool_call>', $reply->fresh()->content);
+        Http::assertSentCount(3);
+        Http::assertSent(fn ($request) => count(array_filter($request['messages'], fn ($m) => $m['role'] === 'tool')) === 2);
+    }
+
     public function test_tool_budget_reserves_a_final_answer_without_tools(): void
     {
         [, , $group, $topic] = $this->workspace();
