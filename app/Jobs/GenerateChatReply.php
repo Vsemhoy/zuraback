@@ -66,8 +66,21 @@ class GenerateChatReply implements ShouldQueue
             $content = '';
             $lastFlush = 0.0;
             $toolCount = 0;
-            for ($round = 0; $round < 4; $round++) {
+            $repairs = 0;
+            $maxTools = max(1, min(12, (int) config('chat.max_tool_calls', 8)));
+            $maxRepairs = max(0, min(2, (int) config('chat.max_protocol_repairs', 2)));
+            $completed = false;
+            $started = microtime(true);
+            for ($round = 0; $round < $maxTools + $maxRepairs + 1; $round++) {
+                $beforeRound = $content;
+                $lastCheck = 0;
+                $checkpoint('running');
+                $definitions = $toolCount < $maxTools && microtime(true) - $started < 600 ? $tools->definitions($group) : [];
+                if (! $definitions) {
+                    $messages[] = ['role' => 'system', 'content' => 'Инструменты больше недоступны на этом шаге. Дай итоговый ответ по уже полученным данным: выводы, подтверждающие факты и ссылки. Если страниц не удалось прочитать, прямо скажи об этом. Не изображай новые вызовы инструментов.'];
+                }
                 $roundContent = '';
+                $messages = $context->fitToolResults($messages, (int) config('chat.context_tokens') - (int) config('chat.output_tokens') - 4096);
                 if ($context->estimate($messages) > (int) config('chat.context_tokens') - (int) config('chat.output_tokens') - 4096) {
                     throw new RuntimeException('Результаты инструментов не помещаются в контекст. Сузьте запрос.');
                 }
@@ -83,24 +96,41 @@ class GenerateChatReply implements ShouldQueue
                             ChatMessage::whereKey($message->id)->whereIn('status', ChatMessage::ACTIVE)->update(['content' => ChatVisibleText::filter($content)['text'], 'heartbeat_at' => now()]);
                             $lastFlush = microtime(true);
                         }
-                    }, $toolCount < 3 ? $tools->definitions($group) : []);
+                    }, $definitions);
                 if (ChatVisibleText::filter($roundContent, true)['invalid']) {
-                    throw new RuntimeException('Модель прислала вызов инструмента как текст. Он не выполнен. Повторите запрос.');
+                    if (! empty($usage['tool_calls'])) {
+                        // Structured calls remain authoritative; ignore their textual duplicate.
+                        $roundContent = ChatVisibleText::filter($roundContent, true)['text'];
+                        $content = $beforeRound.$roundContent;
+                    } else {
+                        $content = $beforeRound;
+                        ChatMessage::whereKey($message->id)->whereIn('status', ChatMessage::ACTIVE)->update(['content' => $content]);
+                        if (++$repairs > $maxRepairs) {
+                            throw new RuntimeException('Модель не смогла оформить вызов инструмента после автоматического исправления. Уже полученные результаты сохранены.');
+                        }
+                        $messages[] = ['role' => 'system', 'content' => 'Предыдущая попытка ответа содержала текстовые теги tool_call вместо вызова API. Эта попытка отброшена, инструменты из неё НЕ выполнялись. Продолжи исходный запрос: используй структурированный tool_calls с JSON-аргументами из предоставленной схемы. Не печатай XML-теги. Если tools отсутствуют, дай итог по уже прочитанным результатам.'];
+
+                        continue;
+                    }
                 }
                 $calls = $usage['tool_calls'] ?? [];
                 unset($usage['tool_calls']);
                 if (! $calls) {
+                    $completed = true;
                     break;
                 }
                 $messages[] = ['role' => 'assistant', 'content' => $roundContent ?: null, 'tool_calls' => $calls];
                 foreach ($calls as $call) {
-                    if (++$toolCount > 3 || $round === 3) {
-                        throw new RuntimeException('Достигнут лимит 3 вызовов инструментов на ответ.');
+                    $toolCount++;
+                    if ($toolCount > $maxTools) {
+                        $messages[] = ['role' => 'tool', 'tool_call_id' => $call['id'], 'content' => json_encode(['error' => 'Лимит инструментов исчерпан. Сформулируй итог по полученным данным.'], JSON_UNESCAPED_UNICODE)];
+
+                        continue;
                     }
                     $lastCheck = 0;
                     $checkpoint('running');
                     $tools->context($group->user, $group->scope, $group);
-                    if (! in_array($call['function']['name'] ?? '', ['http_request', 'web_search', 'web_fetch', 'zuratax_search', 'zuratax_read'], true) || empty($call['id'])) {
+                    if (! in_array($call['function']['name'] ?? '', array_column(array_column($definitions, 'function'), 'name'), true) || empty($call['id'])) {
                         throw new RuntimeException('Неизвестный инструмент.');
                     }
                     try {
@@ -122,6 +152,9 @@ class GenerateChatReply implements ShouldQueue
                 $content .= $content !== '' ? "\n\n" : '';
             }
             $checkpoint('running');
+            if (! $completed) {
+                throw new RuntimeException('Не удалось получить итоговый ответ. Результаты инструментов сохранены.');
+            }
             if (trim($content) === '') {
                 throw new RuntimeException('Модель вернула пустой ответ.');
             }

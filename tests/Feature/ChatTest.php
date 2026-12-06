@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\ChatContextService;
 use App\Services\ChatToolRegistry;
 use App\Services\ChatVisibleText;
+use App\Services\ChatWebTool;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -88,13 +89,66 @@ class ChatTest extends TestCase
             $body .= 'data: '.json_encode(['choices' => [['delta' => ['content' => $piece]]]])."\n\n";
         }
         $body .= "data: [DONE]\n\n";
-        Http::fake(['https://model.test/v1/chat/completions' => Http::response($body)]);
+        Http::fake(['https://model.test/v1/chat/completions' => Http::sequence()->push($body)->push($body)->push($body)]);
         $this->runReply($reply);
         $this->assertSame('failed', $reply->fresh()->status);
-        $this->assertSame('Проверю. ', $reply->fresh()->content);
-        $this->assertStringContainsString('Он не выполнен', $reply->fresh()->error);
+        $this->assertSame('', $reply->fresh()->content);
+        $this->assertStringContainsString('после автоматического исправления', $reply->fresh()->error);
         $this->assertSame(0, $reply->toolRuns()->count());
-        Http::assertSentCount(1);
+        Http::assertSentCount(3);
+    }
+
+    public function test_textual_call_is_repaired_then_multiple_search_results_are_analyzed(): void
+    {
+        [, , , $topic] = $this->workspace();
+        $question = $topic->messages()->create(['role' => 'user', 'content' => 'Find and explain']);
+        $reply = $topic->messages()->create(['role' => 'assistant', 'status' => 'queued', 'reply_to' => $question->id]);
+        $topic->group->update(['web_enabled' => true]);
+        $web = $this->mock(ChatWebTool::class);
+        $web->shouldReceive('definitions')->andReturn([['type' => 'function', 'function' => ['name' => 'web_search']], ['type' => 'function', 'function' => ['name' => 'web_fetch']]]);
+        $web->shouldReceive('execute')->with('web_search', ['query' => 'docs'], \Mockery::any())->once()->andReturn(['results' => [['url' => 'https://docs.test/page']]]);
+        $web->shouldReceive('execute')->with('web_fetch', \Mockery::any(), \Mockery::any())->times(3)->andReturn(['body' => 'A verified explanation', 'url' => 'https://docs.test/page']);
+        Http::preventStrayRequests();
+        $sequence = Http::sequence()->push($this->streamBody('<tool_call><function=web_search><parameter=query>docs</parameter></function></tool_call>'));
+        foreach (['web_search', 'web_fetch', 'web_fetch', 'web_fetch'] as $index => $name) {
+            $args = $name === 'web_search' ? ['query' => 'docs'] : ['url' => 'https://docs.test/page'.$index];
+            $sequence->push('data: '.json_encode(['choices' => [['delta' => ['tool_calls' => [['index' => 0, 'id' => 'call_'.$index, 'function' => ['name' => $name, 'arguments' => json_encode($args)]]]], 'finish_reason' => 'tool_calls']]])."\n\ndata: [DONE]\n\n");
+        }
+        $sequence->push($this->streamBody('The explanation follows from the pages read.'));
+        Http::fake(['https://model.test/v1/chat/completions' => $sequence]);
+        $this->runReply($reply);
+        $this->assertSame('completed', $reply->fresh()->status, $reply->fresh()->error ?? '');
+        $this->assertSame('The explanation follows from the pages read.', trim($reply->fresh()->content));
+        Http::assertSentCount(6);
+        Http::assertSent(fn ($request) => count(array_filter($request['messages'], fn ($m) => $m['role'] === 'tool')) === 4);
+    }
+
+    public function test_tool_budget_reserves_a_final_answer_without_tools(): void
+    {
+        [, , $group, $topic] = $this->workspace();
+        $group->update(['web_enabled' => true]);
+        config(['chat.max_tool_calls' => 1]);
+        $reply = $topic->messages()->create(['role' => 'assistant', 'status' => 'queued']);
+        $web = $this->mock(ChatWebTool::class);
+        $web->shouldReceive('definitions')->andReturn([['type' => 'function', 'function' => ['name' => 'web_search']]]);
+        $web->shouldReceive('execute')->once()->andReturn(['results' => []]);
+        $first = 'data: '.json_encode(['choices' => [['delta' => ['tool_calls' => [['index' => 0, 'id' => 'call_1', 'function' => ['name' => 'web_search', 'arguments' => '{"query":"docs"}']]]], 'finish_reason' => 'tool_calls']]])."\n\ndata: [DONE]\n\n";
+        Http::preventStrayRequests();
+        Http::fake(['https://model.test/v1/chat/completions' => Http::sequence()->push($first)->push($this->streamBody('No matching sources found.'))]);
+        $this->runReply($reply);
+        $this->assertSame('completed', $reply->fresh()->status, $reply->fresh()->error ?? '');
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request) => ! isset($request['tools']) && collect($request['messages'])->contains(fn ($m) => $m['role'] === 'tool'));
+    }
+
+    public function test_old_tool_payloads_shrink_without_changing_user_messages(): void
+    {
+        $messages = [['role' => 'user', 'content' => 'Keep this'], ['role' => 'tool', 'content' => json_encode(['body' => str_repeat('text ', 2000), 'url' => 'https://docs.test'])]];
+        $result = app(ChatContextService::class)->fitToolResults($messages, 3000);
+        $this->assertSame($messages[0], $result[0]);
+        $this->assertTrue(json_decode($result[1]['content'], true)['context_truncated']);
+        $this->assertSame('https://docs.test', json_decode($result[1]['content'], true)['url']);
+        $this->assertLessThan(3000, app(ChatContextService::class)->estimate($result));
     }
 
     public function test_visible_text_preserves_fenced_examples_and_holds_split_protocol_tags(): void
@@ -118,7 +172,7 @@ class ChatTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(['https://model.test/v1/chat/completions' => Http::response($this->streamBody('Учту бюджет.'))]);
         $this->runReply($reply);
-        $this->assertSame('completed', $reply->fresh()->status);
+        $this->assertSame('completed', $reply->fresh()->status, $reply->fresh()->error ?? '');
         Http::assertSent(fn ($request) => str_contains($request['messages'][0]['content'], 'Ты нейтральный помощник')
             && ! str_contains($request['messages'][0]['content'], 'Тебя зовут БО')
             && str_contains($request['messages'][0]['content'], 'Не меняй данные Zuratax')
@@ -154,7 +208,7 @@ class ChatTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(['https://model.test/v1/chat/completions' => Http::response($this->streamBody('Я БО.'))]);
         $this->runReply($reply);
-        $this->assertSame('completed', $reply->fresh()->status);
+        $this->assertSame('completed', $reply->fresh()->status, $reply->fresh()->error ?? '');
         Http::assertSent(fn ($request) => $request['model'] === 'replacement-model'
             && str_contains($request['messages'][0]['content'], 'Тебя зовут БО')
             && str_contains($request['messages'][0]['content'], 'replacement-model')
@@ -215,7 +269,7 @@ class ChatTest extends TestCase
         $reply = ChatMessage::findOrFail($id);
         $this->runReply($reply);
         $this->runReply($reply);
-        $this->assertSame('completed', $reply->fresh()->status);
+        $this->assertSame('completed', $reply->fresh()->status, $reply->fresh()->error ?? '');
         $this->assertSame('Привет, бро!', $reply->fresh()->content);
         $this->get("$url/topics/{$topic->id}/messages/$id/stream")->assertOk()->assertStreamedContent('data: '.json_encode($reply->fresh('toolRuns'))."\n\n");
         Http::assertSentCount(1);
