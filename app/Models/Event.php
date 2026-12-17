@@ -18,6 +18,11 @@ class Event extends DomainModel
 
     protected $attributes = ['recurrence_timezone' => 'UTC'];
 
+    public function isAuthorOrOwner(User $actor, Scope $scope): bool
+    {
+        return $this->created_by === $actor->id || $scope->owner_id === $actor->id;
+    }
+
     public function recurrenceUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'recurrence_user_id')->withTrashed();

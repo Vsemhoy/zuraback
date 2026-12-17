@@ -13,6 +13,39 @@ class EventorApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_event_edit_permissions_match_updates_for_locked_events_and_read_only_members(): void
+    {
+        [$owner, $author, $member, $observer] = User::factory()->count(4)->create();
+        $scope = Scope::factory()->create(['owner_id' => $owner->id]);
+        foreach ([$author, $member, $observer] as $user) {
+            $scope->members()->create([
+                'user_id' => $user->id, 'role' => $user->is($observer) ? 'observer' : 'member',
+                'project_access_mode' => 'all', 'joined_at' => now(),
+            ]);
+        }
+        $event = $scope->events()->create([
+            'title' => 'Workshop', 'visibility' => 'scope', 'created_by' => $author->id,
+            'starts_at' => '2026-08-28 10:00:00', 'is_locked' => true,
+        ]);
+        $base = "/api/scopes/{$scope->id}/events";
+        $url = "{$base}/{$event->id}";
+        $this->withHeaders(self::HEADERS);
+        foreach ([$owner, $author] as $editor) {
+            $this->actingAs($editor)->getJson($url)->assertOk()->assertJsonPath('data.can_edit', true)->assertJsonPath('data.can_manage', true);
+            $this->patchJson($url, ['title' => $editor->name])->assertOk()->assertJsonPath('data.can_edit', true);
+        }
+
+        $this->actingAs($member)->getJson($base)->assertOk()->assertJsonPath('data.0.can_edit', false);
+        $this->getJson("{$base}/calendar?from=2026-08-01&until=2026-08-31")->assertOk()->assertJsonPath('data.0.can_edit', false);
+        $this->patchJson($url, ['title' => 'Locked'])->assertStatus(423);
+
+        $event->update(['is_locked' => false]);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.can_edit', true)->assertJsonPath('data.can_manage', false);
+        $this->patchJson($url, ['is_locked' => true])->assertForbidden();
+        $this->actingAs($observer)->getJson($url)->assertOk()->assertJsonPath('data.can_edit', false);
+        $this->patchJson($url, ['title' => 'Read only'])->assertForbidden();
+    }
+
     public function test_event_comment_responses_include_the_avatar_without_private_profile_data(): void
     {
         $user = User::factory()->create(['profile' => ['avatar' => ['preset' => 'Anima_00024_.png'], 'private_note' => 'Hidden']]);

@@ -132,9 +132,9 @@ class EventController extends Controller
         $actor = $this->context->actor($request);
         $this->assertEvent($request, $scope, $event);
         $data = $this->recurrence->prepare($request->validated(), $event);
-        abort_if($event->is_locked && $event->created_by !== $actor->id && $scope->owner_id !== $actor->id, 423, 'The event is locked.');
+        abort_if($event->is_locked && ! $event->isAuthorOrOwner($actor, $scope), 423, 'The event is locked.');
         if (array_key_exists('visibility', $data) || array_key_exists('is_locked', $data)) {
-            abort_unless($event->created_by === $actor->id || $scope->owner_id === $actor->id, 403, 'Only the event author or scope owner can change access settings.');
+            abort_unless($event->isAuthorOrOwner($actor, $scope), 403, 'Only the event author or scope owner can change access settings.');
         }
         $this->assertReferences($scope, $data, $actor);
         $this->structure->assertReferences($scope, $actor, $data, $event);
@@ -150,7 +150,7 @@ class EventController extends Controller
     {
         $actor = $this->context->actor($request);
         $this->assertEvent($request, $scope, $event);
-        abort_unless($event->created_by === $actor->id || $scope->owner_id === $actor->id, 403, 'Only the event author or scope owner can delete it.');
+        abort_unless($event->isAuthorOrOwner($actor, $scope), 403, 'Only the event author or scope owner can delete it.');
         $before = $event->only(['title', 'project_id', 'type_id', 'starts_at']);
         $event->comments()->delete();
         $event->delete();
@@ -184,7 +184,7 @@ class EventController extends Controller
     {
         $actor = $this->context->actor($request);
         abort_unless($event->scope_id === $scope->id, 404);
-        abort_if($event->visibility === 'private' && $event->created_by !== $actor->id && $scope->owner_id !== $actor->id, 404);
+        abort_if($event->visibility === 'private' && ! $event->isAuthorOrOwner($actor, $scope), 404);
         if ($event->project_id) {
             $event->loadMissing('project');
             abort_unless($this->access->canAccessProject($actor, $scope, $event->project), 404);

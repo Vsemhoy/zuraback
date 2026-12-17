@@ -228,7 +228,7 @@ class SearchController extends Controller
             $query->when($filters['user_id'], fn (Builder $items, string $id) => $items->where(fn (Builder $users) => $users->where('created_by', $id)->orWhere('requester_id', $id)));
             $results = $results->concat($query->latest('updated_at')->limit(50)->get()->map(fn ($event): array => $this->result(
                 'event', $event->id, $event->title, $event->location,
-                $this->excerpt($event->content, $needle), "/events?event={$event->id}",
+                $this->excerpt($event->content, $needle), "/events?scope={$scope->id}&event={$event->id}",
                 $event->updated_at, $needle, null, ['status' => $event->status, 'project' => $event->project],
             )));
         }

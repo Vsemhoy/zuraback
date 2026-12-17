@@ -103,7 +103,7 @@ class DarklogLinkService
         $at = $target->created_at;
         $href = match ($type) {
             'task' => '/tasks/'.$target->id.'/edit',
-            'event' => '/events?event='.$target->id,
+            'event' => '/events?scope='.$target->scope_id.'&event='.$target->id,
             'project' => '/projects?project='.$target->id,
             'book' => '/books/'.$target->id,
             'book_page' => '/books/'.$target->book_id.'/pages/'.$target->id,

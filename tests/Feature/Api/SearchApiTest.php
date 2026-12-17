@@ -151,7 +151,7 @@ class SearchApiTest extends TestCase
         $url = "/api/scopes/{$scope->id}/search?q=Searchable&types=lore,event";
         $this->actingAs($member)->withHeaders(self::HEADERS)->getJson($url)->assertOk()->assertJsonCount(2, 'data.results')
             ->assertJsonFragment(['id' => $entry->id])->assertJsonFragment(['id' => $event->id])
-            ->assertJsonFragment(['title' => 'Navigation lore'])->assertJsonFragment(['href' => "/events?event={$event->id}"]);
+            ->assertJsonFragment(['title' => 'Navigation lore'])->assertJsonFragment(['href' => "/events?scope={$scope->id}&event={$event->id}"]);
         $this->getJson($url.'&project_id='.$hidden->id)->assertOk()->assertJsonCount(0, 'data.results');
         $this->getJson($url.'&user_id='.$member->id)->assertOk()->assertJsonCount(0, 'data.results');
         $this->getJson($url.'&date_from='.now()->addDay()->toDateString())->assertOk()->assertJsonCount(0, 'data.results');
